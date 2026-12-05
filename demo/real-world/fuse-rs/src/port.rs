@@ -720,19 +720,34 @@ fn has_indices(mask: &[bool], min: f64) -> bool {
 struct Item {
     blank: bool,
     tokens: usize,
-    text: String,
-    lowered: Vec<u16>,
+    /// The string in UTF-16 code units, as Fuse indexes it.
+    units: Vec<u16>,
+    /// Its lowercase form, `None` when lowercasing changes nothing (then `units` serves both).
+    lowered: Option<Vec<u16>>,
 }
 
 impl Item {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn new(text: String) -> Self {
-        let units: Vec<u16> = text.encode_utf16().collect();
+        // ASCII (most titles): one exact-size allocation per vector, no lowercase `String`.
+        let (units, lowered): (Vec<u16>, Option<Vec<u16>>) = if text.is_ascii() {
+            let lowered = text.bytes().any(|b| b.is_ascii_uppercase()).then(|| {
+                text.bytes()
+                    .map(|b| u16::from(b.to_ascii_lowercase()))
+                    .collect()
+            });
+            (text.bytes().map(u16::from).collect(), lowered)
+        } else {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let lowered: Vec<u16> = text.to_lowercase().encode_utf16().collect();
+            let lowered = (lowered != units).then_some(lowered);
+            (units, lowered)
+        };
         Self {
             blank: is_blank(&text),
             tokens: token_count(&units),
-            lowered: text.to_lowercase().encode_utf16().collect(),
-            text,
+            units,
+            lowered,
         }
     }
 
@@ -743,9 +758,13 @@ impl Item {
         let o = &searcher.options;
         let prepared;
         let text = if !o.is_case_sensitive && !o.ignore_diacritics {
-            &self.lowered
+            self.lowered.as_deref().unwrap_or(&self.units)
+        } else if !o.ignore_diacritics {
+            // Case-sensitive: `prepare` would encode the text unchanged, as `new` already did.
+            &self.units
         } else {
-            prepared = prepare(&self.text, o);
+            // `units` came from a `str`, so this gives back that string exactly.
+            prepared = prepare(&String::from_utf16_lossy(&self.units), o);
             &prepared
         };
         let (matched, score) = searcher.search_in(text);
