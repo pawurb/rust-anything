@@ -1,2 +1,5 @@
+# actionlint 1.7.12 predates GitHub's `ubuntu-26.04` runner, which hotpath-benchmark.yml pins for
+# its Valgrind package. Drop this once actionlint lists the label.
 self-hosted-runner:
-  labels: []
+  labels:
+    - ubuntu-26.04
