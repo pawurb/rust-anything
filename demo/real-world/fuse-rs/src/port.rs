@@ -722,16 +722,31 @@ struct Item {
     tokens: usize,
     text: String,
     lowered: Vec<u16>,
+    units: Vec<u16>,
 }
 
 impl Item {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn new(text: String) -> Self {
-        let units: Vec<u16> = text.encode_utf16().collect();
+        // ASCII (most titles): one exact-size allocation per vector, no lowercase `String`.
+        let (units, lowered): (Vec<u16>, Vec<u16>) = if text.is_ascii() {
+            (
+                text.bytes().map(u16::from).collect(),
+                text.bytes()
+                    .map(|b| u16::from(b.to_ascii_lowercase()))
+                    .collect(),
+            )
+        } else {
+            (
+                text.encode_utf16().collect(),
+                text.to_lowercase().encode_utf16().collect(),
+            )
+        };
         Self {
             blank: is_blank(&text),
             tokens: token_count(&units),
-            lowered: text.to_lowercase().encode_utf16().collect(),
+            units,
+            lowered,
             text,
         }
     }
@@ -744,6 +759,9 @@ impl Item {
         let prepared;
         let text = if !o.is_case_sensitive && !o.ignore_diacritics {
             &self.lowered
+        } else if !o.ignore_diacritics {
+            // Case-sensitive: `prepare` would encode the text unchanged, as `new` already did.
+            &self.units
         } else {
             prepared = prepare(&self.text, o);
             &prepared
